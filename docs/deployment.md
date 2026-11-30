@@ -38,3 +38,14 @@ NGINX 开启 `listen 443 quic reuseport`、`http3 on` 和 `http2 on`，Compose �
 生产服务器可从对应 GitHub Release 下载两个文件，在同一目录运行 `sha256sum -c SHA256SUMS` 和 `docker load -i reading-platform-linux-amd64.tar.gz`。镜像名为 `reading-platform:<合入提交的完整 SHA>`。接下来按上文更新流程备份数据、设置 `APP_IMAGE` 并更新服务。
 
 如果上传发布资产失败，可在 Actions 中重新运行该次 Release。流水线沿用该次合入提交对应的标签，校验镜像归档后重新上传资产。
+
+### 生产 SSH 配置
+
+发布资产上传成功后，`deploy` 作业使用 GitHub 的 `prod` 环境，通过 SSH 端口 22 更新现有 Compose 应用。
+
+- `NODE_SSH_IP` 和 `NODE_SSH_USER` 可设为环境变量或 Secret。
+- `NODE_SSH_PRIVATE_KEY` 必须设为 Secret，内容为与 `CHAT_BOT_PUB` 匹配的部署私钥。服务器部署账号需已授权该公钥。
+- `NODE_SSH_KNOWN_HOSTS` 可设为变量或 Secret，内容为经服务器管理员确认的 SSH 主机公钥记录。它用于验证服务器身份。
+- `CHAT_BOT_PUB` 可设为变量或 Secret。配置后，部署作业会在连接前校验公私钥是否匹配。
+
+部署账号需能操作现有 Docker Compose 服务并读写 `/opt/reading-platform/shared`。部署先备份作答数据，校验镜像后仅更新 app 服务。启动或词库检查失败时切回原镜像。通过检查后才保存新的 `APP_IMAGE`。

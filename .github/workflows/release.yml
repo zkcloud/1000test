@@ -89,3 +89,78 @@ jobs:
           fi
           gh release upload "$tag" reading-platform-linux-amd64.tar.gz SHA256SUMS --clobber
           gh release edit "$tag" --draft=false
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: prod
+      url: https://ty.1byte.online
+    concurrency:
+      group: reading-platform-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-image
+          path: release-artifacts
+      - name: Deploy verified image over SSH
+        env:
+          NODE_SSH_IP: ${{ secrets.NODE_SSH_IP || vars.NODE_SSH_IP }}
+          NODE_SSH_USER: ${{ secrets.NODE_SSH_USER || vars.NODE_SSH_USER }}
+          NODE_SSH_PRIVATE_KEY: ${{ secrets.NODE_SSH_PRIVATE_KEY }}
+          NODE_SSH_KNOWN_HOSTS: ${{ secrets.NODE_SSH_KNOWN_HOSTS || vars.NODE_SSH_KNOWN_HOSTS }}
+          CHAT_BOT_PUB: ${{ secrets.CHAT_BOT_PUB || vars.CHAT_BOT_PUB }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for setting in NODE_SSH_IP NODE_SSH_USER NODE_SSH_PRIVATE_KEY NODE_SSH_KNOWN_HOSTS; do
+            if [[ -z ${!setting} ]]; then
+              echo "::error::Missing production configuration: $setting"
+              missing=1
+            fi
+          done
+          [[ ${missing:-0} == 0 ]]
+          [[ "$NODE_SSH_IP" =~ ^[0-9A-Za-z][0-9A-Za-z.:-]*$ ]]
+          [[ "$NODE_SSH_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release" --jq .object.sha)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "A newer release is available; skipping this deployment."
+            exit 0
+          fi
+          umask 077
+          keys=$(mktemp -d)
+          remote_dir=
+          cleanup() {
+            if [[ -n "$remote_dir" ]]; then
+              ssh "${options[@]}" "$host" "rm -rf -- '$remote_dir'" || true
+            fi
+            rm -rf -- "$keys"
+          }
+          trap cleanup EXIT
+          printf '%s\n' "$NODE_SSH_PRIVATE_KEY" > "$keys/key"
+          printf '%s\n' "$NODE_SSH_KNOWN_HOSTS" > "$keys/known_hosts"
+          derived=$(ssh-keygen -y -P '' -f "$keys/key" | awk '{print $1, $2}')
+          if [[ -n "$CHAT_BOT_PUB" ]]; then
+            expected=$(awk 'NF {print $1, $2; exit}' <<<"$CHAT_BOT_PUB")
+            if [[ "$derived" != "$expected" ]]; then
+              echo "::error::The deployment private key does not match CHAT_BOT_PUB."
+              exit 1
+            fi
+          fi
+          options=(-p 22 -i "$keys/key" -o IdentitiesOnly=yes -o BatchMode=yes
+                   -o ConnectTimeout=15 -o StrictHostKeyChecking=yes
+                   -o "UserKnownHostsFile=$keys/known_hosts")
+          host="$NODE_SSH_USER@$NODE_SSH_IP"
+          archive=reading-platform-linux-amd64.tar.gz
+          (cd release-artifacts && sha256sum -c SHA256SUMS)
+          checksum=$(sha256sum "release-artifacts/$archive" | cut -d ' ' -f 1)
+          candidate=$(ssh "${options[@]}" "$host" 'mktemp -d /tmp/reading-release.XXXXXXXX')
+          [[ "$candidate" =~ ^/tmp/reading-release\.[a-zA-Z0-9]+$ ]]
+          remote_dir=$candidate
+          ssh "${options[@]}" "$host" "cat > '$remote_dir/$archive'" < "release-artifacts/$archive"
+          ssh "${options[@]}" "$host" "bash -s -- '$GITHUB_SHA' '$remote_dir/$archive' '$checksum'" < deploy/deploy-release.sh
