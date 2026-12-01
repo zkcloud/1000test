@@ -45,7 +45,7 @@ NGINX 开启 `listen 443 quic reuseport`、`http3 on` 和 `http2 on`，Compose �
 
 - `NODE_SSH_IP` 和 `NODE_SSH_USER` 可设为环境变量或 Secret。
 - `NODE_SSH_PRIVATE_KEY` 必须设为 Secret，内容为与 `CHAT_BOT_PUB` 匹配的部署私钥。服务器部署账号需已授权该公钥。
-- `NODE_SSH_KNOWN_HOSTS` 可设为变量或 Secret，内容为经服务器管理员确认的 SSH 主机公钥记录。它用于验证服务器身份。
+- `NODE_SSH_KNOWN_HOSTS` 可设为变量或 Secret，内容为经服务器管理员确认的 SSH 主机公钥记录。提供时按该记录验证服务器身份。留空时，每次部署作业信任首次连接收到的主机公钥，并在该作业后续连接中拒绝变更。
 - `CHAT_BOT_PUB` 可设为变量或 Secret。配置后，部署作业会在连接前校验公私钥是否匹配。
 
 部署账号需能操作现有 Docker Compose 服务并读写 `/opt/reading-platform/shared`。部署先备份作答数据，校验镜像后仅更新 app 服务。启动或词库检查失败时切回原镜像。通过检查后才保存新的 `APP_IMAGE`。

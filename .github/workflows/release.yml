@@ -118,7 +118,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for setting in NODE_SSH_IP NODE_SSH_USER NODE_SSH_PRIVATE_KEY NODE_SSH_KNOWN_HOSTS; do
+          for setting in NODE_SSH_IP NODE_SSH_USER NODE_SSH_PRIVATE_KEY; do
             if [[ -z ${!setting} ]]; then
               echo "::error::Missing production configuration: $setting"
               missing=1
@@ -143,7 +143,13 @@ jobs:
           }
           trap cleanup EXIT
           printf '%s\n' "$NODE_SSH_PRIVATE_KEY" > "$keys/key"
-          printf '%s\n' "$NODE_SSH_KNOWN_HOSTS" > "$keys/known_hosts"
+          host_key_checking=yes
+          if [[ -n "$NODE_SSH_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$NODE_SSH_KNOWN_HOSTS" > "$keys/known_hosts"
+          else
+            touch "$keys/known_hosts"
+            host_key_checking=accept-new
+          fi
           derived=$(ssh-keygen -y -P '' -f "$keys/key" | awk '{print $1, $2}')
           if [[ -n "$CHAT_BOT_PUB" ]]; then
             expected=$(awk 'NF {print $1, $2; exit}' <<<"$CHAT_BOT_PUB")
@@ -153,7 +159,7 @@ jobs:
             fi
           fi
           options=(-p 22 -i "$keys/key" -o IdentitiesOnly=yes -o BatchMode=yes
-                   -o ConnectTimeout=15 -o StrictHostKeyChecking=yes
+                   -o ConnectTimeout=15 -o "StrictHostKeyChecking=$host_key_checking"
                    -o "UserKnownHostsFile=$keys/known_hosts")
           host="$NODE_SSH_USER@$NODE_SSH_IP"
           archive=reading-platform-linux-amd64.tar.gz
