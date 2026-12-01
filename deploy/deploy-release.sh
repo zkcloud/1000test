@@ -20,12 +20,33 @@ docker image inspect "$previous" >/dev/null
 printf '%s  %s\n' "$checksum" "$archive" | sha256sum -c -
 docker load -i "$archive"
 [[ $(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image") == "$sha" ]]
+check_application() {
+  "${compose[@]}" exec -T app python -c '
+import json, re, urllib.request
+base = "http://127.0.0.1:8000"
+def read(path):
+    with urllib.request.urlopen(base + path, timeout=10) as response:
+        return response.read()
+assert json.loads(read("/api/health"))["status"] == "ok"
+assert any(item["word"] == "additional" for item in json.loads(read("/api/vocabulary/words?q=additional"))["items"])
+html = read("/")
+assert b"id=\"app\"" in html
+assert read(re.search(rb"src=\"(/assets/[^\"]+\.js)\"", html)[1].decode())
+' </dev/null
+  echo "Internal app verified: health, vocabulary, homepage and JavaScript."
+  local origin=(curl -fsS --max-time 15 --noproxy '*' --resolve ty.1byte.online:443:127.0.0.1)
+  "${origin[@]}" https://ty.1byte.online/api/health | grep -F '"status":"ok"'
+  "${origin[@]}" 'https://ty.1byte.online/api/vocabulary/words?q=additional' | grep -F '"word":"additional"' >/dev/null
+  "${origin[@]}" https://ty.1byte.online/ | grep -F 'id="app"'
+  echo "Local NGINX verified: health, vocabulary and homepage."
+}
 if [[ $previous == "$image" ]]; then
   "${compose[@]}" up -d --no-build --no-deps --wait --wait-timeout 120 app
+  check_application
   exit
 fi
 
-bash deploy/backup.sh
+bash deploy/backup.sh </dev/null
 next_env=$(mktemp "$root/shared/deploy.env.XXXXXXXX")
 rollback=0
 finish() {
@@ -43,10 +64,6 @@ awk '!/^[[:space:]]*(export[[:space:]]+)?APP_IMAGE[[:space:]]*=/' "$env_file" > 
 printf '\nAPP_IMAGE=%s\n' "$image" >> "$next_env"
 rollback=1
 APP_IMAGE="$image" "${compose[@]}" up -d --no-build --no-deps --wait --wait-timeout 120 app
-"${compose[@]}" exec -T app python -c '
-import json, urllib.request
-with urllib.request.urlopen("http://127.0.0.1:8000/api/vocabulary/words?q=additional", timeout=10) as response:
-    assert any(item["word"] == "additional" for item in json.load(response)["items"])
-'
+check_application
 mv -f "$next_env" "$env_file"
 rollback=0

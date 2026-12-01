@@ -169,4 +169,15 @@ jobs:
           [[ "$candidate" =~ ^/tmp/reading-release\.[a-zA-Z0-9]+$ ]]
           remote_dir=$candidate
           ssh "${options[@]}" "$host" "cat > '$remote_dir/$archive'" < "release-artifacts/$archive"
-          ssh "${options[@]}" "$host" "bash -s -- '$GITHUB_SHA' '$remote_dir/$archive' '$checksum'" < deploy/deploy-release.sh
+          ssh "${options[@]}" "$host" "cat > '$remote_dir/deploy-release.sh'" < deploy/deploy-release.sh
+          ssh "${options[@]}" "$host" "bash '$remote_dir/deploy-release.sh' '$GITHUB_SHA' '$remote_dir/$archive' '$checksum'" </dev/null
+
+          origin=https://ty.1byte.online
+          curl -fsS --max-time 15 "$origin/api/health" | jq -e '.status == "ok"'
+          curl -fsS --max-time 15 "$origin/api/vocabulary/words?q=additional" | jq -e '.items | any(.word == "additional")'
+          html=$(curl -fsS --max-time 15 "$origin/")
+          grep -F 'id="app"' <<<"$html"
+          asset=$(sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p' <<<"$html")
+          [[ "$asset" =~ ^/assets/[A-Za-z0-9._-]+[.]js$ ]]
+          curl -fsS --max-time 15 "$origin$asset" -o /dev/null
+          echo "Public site verified: health, vocabulary, homepage and JavaScript."
